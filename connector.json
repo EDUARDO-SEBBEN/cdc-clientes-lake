@@ -1,0 +1,25 @@
+{
+  "name": "clientes-lake",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "tasks.max": "1",
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "leitor_cdc",
+    "database.password": "${env:CDC_PASSWORD}",
+    "database.dbname": "bigdata",
+    "topic.prefix": "sarandi",
+    "plugin.name": "pgoutput",
+    "slot.name": "slot_clientes",
+    "publication.name": "pub_clientes",
+    "publication.autocreate.mode": "disabled",
+    "table.include.list": "public.clientes_lake",
+    "snapshot.mode": "initial",
+    "decimal.handling.mode": "string",
+    "tombstones.on.delete": "false",
+    "key.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "key.converter.schemas.enable": "false",
+    "value.converter": "org.apache.kafka.connect.json.JsonConverter",
+    "value.converter.schemas.enable": "false"
+  }
+}

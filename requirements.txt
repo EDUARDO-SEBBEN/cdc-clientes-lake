@@ -1,0 +1,9 @@
+Faker==37.4.0
+psycopg[binary]>=3.2,<4
+pyarrow>=17,<23
+pandas>=2.2,<3
+boto3>=1.35,<2
+tzdata
+requests
+playwright>=1.50,<2
+confluent-kafka>=2.6,<3
