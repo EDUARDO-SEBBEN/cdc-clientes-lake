@@ -1,13 +1,13 @@
 {
   "jobs": [
     {
-      "jid": "b71a5c37dbae334c0b18d4e38e86e0a6",
+      "jid": "632b698b92552cb73bafd845d8c71251",
       "name": "Clientes Lake | Kafka para bronze",
-      "start-time": 1797274337836,
+      "start-time": 1797274788313,
       "end-time": -1,
-      "duration": 46520,
+      "duration": 43065,
       "state": "RUNNING",
-      "last-modification": 1797274342849,
+      "last-modification": 1797274795166,
       "tasks": {
         "running": 2,
         "canceling": 0,
