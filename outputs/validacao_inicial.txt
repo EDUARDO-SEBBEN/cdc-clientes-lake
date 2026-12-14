@@ -1,0 +1,6 @@
+inicial | silver/clientes_lake/dt=2026-12-14/clientes.parquet
+Bronze: {'r': 1000}
+SELECT COUNT(*), SUM(total_gasto) FROM public.clientes_lake
+PostgreSQL: 1000 | 2499865.10
+Silver: 1000 | 2499865.10
+Seis campos iguais em todos os registros: True
