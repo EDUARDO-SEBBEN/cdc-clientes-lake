@@ -11,7 +11,7 @@ OUT = Path("outputs")
 def capturar():
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
-        p = browser.new_page(viewport={"width": 1750, "height": 1040})
+        p = browser.new_page(viewport={"width": 1750, "height": 1420})
         p.set_default_timeout(9000)
 
         def foto(nome):
@@ -59,12 +59,12 @@ def capturar():
                 linha.wait_for()
                 linha.click()
                 p.wait_for_timeout(700)
+                p.wait_for_timeout(300)
                 linha.evaluate("el => el.scrollIntoView({block: 'start'})")
                 p.evaluate('window.scrollBy(0, -185)')
                 p.wait_for_timeout(400)
                 p.screenshot(path=OUT / ('kafbat_' + op + '.png'))
-                if op == 'r':
-                    foto('kafbat_topico')
+                foto('kafbat_contexto_' + op)
 
         def alarik():
             p.goto("http://localhost:3000")
@@ -83,7 +83,8 @@ def capturar():
                 if camada == "silver":
                     p.goto(raiz)
                     p.wait_for_timeout(1800)
-                    if not p.get_by_text(re.compile('^silver/?
+                    if not p.get_by_text(re.compile('^silver/?$')).count():
+                        abrir('datalake')
                 for pasta in ([camada, "cdc", "clientes_lake"] if camada == "bronze"
                               else [camada, "clientes_lake"]):
                     p.get_by_text(re.compile("^" + pasta + "/?$")).first.dblclick()
@@ -103,27 +104,6 @@ def capturar():
                     foto("diagnostico_" + func.__name__)
         if 'alarik' not in falhas:
             (OUT / 'diagnostico_alarik.png').unlink(missing_ok=True)
-        browser.close()
-        if falhas:
-            raise RuntimeError(falhas))).count():
-                        abrir('datalake')
-                for pasta in ([camada, "cdc", "clientes_lake"] if camada == "bronze"
-                              else [camada, "clientes_lake"]):
-                    p.get_by_text(re.compile("^" + pasta + "/?$")).first.dblclick()
-                foto("alarik_" + camada + "_particao")
-                p.get_by_text(re.compile("^dt=")).first.dblclick()
-                p.get_by_text(re.compile("parquet")).first.wait_for()
-                foto("alarik_" + camada + "_objetos")
-
-        falhas = []
-        for func in (flink, kafbat, alarik):
-            try:
-                func()
-            except Exception as exc:
-                print(func.__name__, type(exc).__name__, str(exc)[:200])
-                falhas.append(func.__name__)
-                if not p.locator("input[type=password]").count():
-                    foto("diagnostico_" + func.__name__)
         browser.close()
         if falhas:
             raise RuntimeError(falhas)
