@@ -40,10 +40,13 @@ def capturar():
                 if m is None:
                     break
                 if not m.error():
-                    exemplos.setdefault(json.loads(m.value())["op"], (m.partition(), m.offset()))
-                if len(exemplos) == 4:
-                    break
+                    evento = json.loads(m.value())
+                    if m.partition() == 0:
+                        exemplos[evento['op']] = (m.partition(), m.offset())
             c.close()
+            if set(exemplos) != set('crud'):
+                raise RuntimeError(exemplos)
+            (OUT / 'offsets.json').write_text(json.dumps(exemplos, indent=2))
             for op, (part, offset) in exemplos.items():
                 url = ("http://localhost:8085/ui/clusters/bigdata-kafka-cluster/all-topics/"
                        f"{TOPICO}/messages?keySerde=String&valueSerde=String&limit=100"
@@ -51,10 +54,17 @@ def capturar():
                        f"&partitions={part}")
                 p.goto(url)
                 p.wait_for_timeout(2500)
-                linha = p.locator("tbody tr").filter(has_text="before").first
-                if linha.count():
-                    linha.click()
-                foto("kafbat_" + op)
+                linha = p.locator('tbody tr').filter(has_text='before').filter(
+                    has=p.get_by_text(str(offset), exact=True)).first
+                linha.wait_for()
+                linha.click()
+                p.wait_for_timeout(700)
+                linha.evaluate("el => el.scrollIntoView({block: 'start'})")
+                p.evaluate('window.scrollBy(0, -185)')
+                p.wait_for_timeout(400)
+                p.screenshot(path=OUT / ('kafbat_' + op + '.png'))
+                if op == 'r':
+                    foto('kafbat_topico')
 
         def alarik():
             p.goto("http://localhost:3000")
@@ -72,6 +82,31 @@ def capturar():
             for camada in ("bronze", "silver"):
                 if camada == "silver":
                     p.goto(raiz)
+                    p.wait_for_timeout(1800)
+                    if not p.get_by_text(re.compile('^silver/?
+                for pasta in ([camada, "cdc", "clientes_lake"] if camada == "bronze"
+                              else [camada, "clientes_lake"]):
+                    p.get_by_text(re.compile("^" + pasta + "/?$")).first.dblclick()
+                foto("alarik_" + camada + "_particao")
+                p.get_by_text(re.compile("^dt=")).first.dblclick()
+                p.get_by_text(re.compile("parquet")).first.wait_for()
+                foto("alarik_" + camada + "_objetos")
+
+        falhas = []
+        for func in (flink, kafbat, alarik):
+            try:
+                func()
+            except Exception as exc:
+                print(func.__name__, type(exc).__name__, str(exc)[:200])
+                falhas.append(func.__name__)
+                if not p.locator("input[type=password]").count():
+                    foto("diagnostico_" + func.__name__)
+        if 'alarik' not in falhas:
+            (OUT / 'diagnostico_alarik.png').unlink(missing_ok=True)
+        browser.close()
+        if falhas:
+            raise RuntimeError(falhas))).count():
+                        abrir('datalake')
                 for pasta in ([camada, "cdc", "clientes_lake"] if camada == "bronze"
                               else [camada, "clientes_lake"]):
                     p.get_by_text(re.compile("^" + pasta + "/?$")).first.dblclick()
