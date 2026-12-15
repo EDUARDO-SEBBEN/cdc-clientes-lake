@@ -1,39 +1,110 @@
-# CDC de clientes • PostgreSQL → Alarik
+# CDC de clientes com PostgreSQL, Kafka, PyFlink e Alarik
 
-**Trabalho individual de Eduardo Buzin Sebben** · Ciência da Computação, ATITUS
+**Eduardo Buzin Sebben** · Ciência da Computação · ATITUS · Trabalho individual
 
-A tabela `public.clientes_lake` registra o relacionamento de um cliente com a loja. O Debezium faz o snapshot inicial e lê o WAL pelo slot `slot_clientes`. O Kafka Connect publica JSON sem schema no tópico `sarandi.public.clientes_lake`. O PyFlink consome o tópico e o script Python no host reconstrói a tabela.
+A tabela `public.clientes_lake` contém id, nome completo, data de cadastro, última compra, total gasto e quantidade de compras. O Faker gera 1.000 clientes fictícios. A compra mais recente respeita a data de cadastro. Quem nunca comprou tem gasto zero e última compra nula.
 
-## Reprodução
+## 1. Preparar o ambiente
 
-Em **Actions → Laboratório CDC → Run workflow**, selecione main. O runner Ubuntu é descartável. O job prepara o Docker, roda os testes, cria a carga, valida o snapshot, aplica as operações, valida novamente e registra os arquivos em [outputs](outputs/). Verifique o status do job e as imagens antes de considerar a execução concluída.
+Use Bash, Python 3.11, Docker Compose v2 e um ambiente da disciplina sem dados anteriores. Na raiz deste projeto, com os dois repositórios do professor em pastas vizinhas, execute os comandos na mesma sessão.
 
-Para reproduzir em uma VM Ubuntu limpa com Docker Compose v2, Git, sudo e Python 3.11, execute na raiz:
-
-```bash
+~~~bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
-python -m playwright install --with-deps chromium
-python -m unittest -v
-python -u executar.py
-```
+python -m pip install -r requirements.txt
+git clone https://github.com/fahadkalil/bigdata_docker.git ../bigdata_docker
+git clone https://github.com/fahadkalil/bigdata_datalake_docker.git ../bigdata_datalake_docker
+~~~
 
-O executor usa os repositórios [principal](https://github.com/fahadkalil/bigdata_docker) e [data lake](https://github.com/fahadkalil/bigdata_datalake_docker). Primeiro cria a rede bigdata_docker_default com os sete serviços indicados e depois inicia o Alarik. O host precisa resolver kafka como 127.0.0.1 para o consumidor auxiliar. O executor acrescenta essa entrada se ausente. Use uma VM dedicada, sem volumes anteriores. Não exponha os serviços na internet.
+Se já tiver os clones, pule os dois comandos git. Inicie primeiro o ambiente principal para criar a rede bigdata_docker_default. Use uma senha exclusiva para a replicação.
 
-## Configuração e dados
+~~~bash
+read -rsp 'Senha de replicação: ' CDC_PASSWORD; echo
+export CDC_PASSWORD
+cat > ../bigdata_docker/cdc.override.yml <<'YAML'
+services:
+  kafka-connect:
+    environment:
+      - CDC_PASSWORD
+      - CONNECT_CONFIG_PROVIDERS=env
+      - CONNECT_CONFIG_PROVIDERS_ENV_CLASS=org.apache.kafka.common.config.provider.EnvVarConfigProvider
+  flink-jobmanager:
+    environment: [ALARIK_ACCESS_KEY, ALARIK_SECRET_KEY]
+  flink-taskmanager:
+    environment: [ALARIK_ACCESS_KEY, ALARIK_SECRET_KEY]
+YAML
+principal() {
+  docker compose -f ../bigdata_docker/docker-compose.yml -f ../bigdata_docker/cdc.override.yml "$@"
+}
+principal up -d postgres pgweb kafka kafka-connect kafbat-ui
+docker compose -f ../bigdata_datalake_docker/docker-compose.yml up -d
+~~~
 
-- O Compose recebe ALARIK_ACCESS_KEY e ALARIK_SECRET_KEY pelo ambiente do Alarik e dos dois serviços Flink. O executor gera valores aleatórios quando ausentes, cria o bucket datalake via S3 e instala boto3 nos dois containers. Para execução manual, crie o bucket e gere as chaves no console, exporte as variáveis no host e repasse ao Flink. Não versionar credenciais.
-- O banco bigdata atende em 127.0.0.1:5434. O executor usa a senha do serviço postgres. O arquivo 01_tabela.sql define o esquema e 02_replicacao.sql cria o usuário e a publicação. O executor atribui uma senha temporária, resolvida no Connect por EnvVarConfigProvider. O conector é registrado pela API REST em localhost:8083 e pode ser inspecionado no [Kafbat](http://localhost:8085).
-- gerar_dados.py grava sql/00_carga.sql com 1.000 nomes fictícios pt_BR. As datas de compra respeitam o cadastro. Sem compras, a data fica nula e o gasto é zero. O número 00 identifica a carga, aplicada após a criação da tabela.
-- [Flink](http://localhost:8081) usa janelas de processamento de 30 s. A chave é a data de ts_ms em America/Sao_Paulo. O job converte dias e microssegundos desde a época, conserva centavos com Decimal e extrai o id de before nos deletes. Cada janela não vazia grava Parquet Snappy no [Alarik](http://localhost:3000) em bronze/cdc/clientes_lake/dt=AAAA-MM-DD/eventos-epoch_ms.parquet. Endpoint interno http://alarik:8080.
-- silver_clientes.py usa http://localhost:9000, pagina a listagem e concatena os arquivos. Ordena por LSN, usa instante e tipo como desempate e descarta exclusões após selecionar a última versão por id. Eventos repetidos podem aparecer na bronze após reinício. A silver substitui o arquivo do dia em silver/clientes_lake/dt=AAAA-MM-DD/clientes.parquet. Para repetir só a validação, exporte PGPASSWORD e as chaves S3 da instância em uso e execute `python silver_clientes.py`.
+No [console Alarik](http://localhost:3000), crie o bucket **datalake** e gere um par de chaves com leitura e gravação. Informe as credenciais no terminal e mantenha os valores fora do Git.
 
-## Critérios de conferência
+~~~bash
+read -rsp 'Access key: ' ALARIK_ACCESS_KEY; echo
+read -rsp 'Secret key: ' ALARIK_SECRET_KEY; echo
+read -rsp 'Senha do usuário admin do PostgreSQL: ' PGPASSWORD; echo
+export ALARIK_ACCESS_KEY ALARIK_SECRET_KEY PGPASSWORD
+principal up -d flink-jobmanager flink-taskmanager
+for nome in flink-jobmanager flink-taskmanager; do
+  docker exec -u 0 "$nome" python -m pip install 'boto3>=1.36,<2' tzdata
+done
+~~~
 
-| Momento | Eventos acumulados esperados | Clientes esperados |
-|---|---|---:|
-| Snapshot | 1.000 r | 1.000 |
-| Após gerar_operacoes.py e sql/03_operacoes.sql | mais 50 c, 100 u e 30 d | 1.020 |
+## 2. Criar a tabela, carregar os dados e ativar o CDC
 
-O id 1 recebe três compras e o id 2 é atualizado e excluído. Cada execução compara COUNT(*) e SUM(total_gasto) do PostgreSQL com o Parquet relido e confere as seis colunas de todos os registros. Os valores acima são expectativas. Os relatórios validacao_inicial.txt e validacao_final.txt contêm as medições reais quando gerados. Confira também connector.json, o estado RUNNING e as capturas de cada operação e partição em outputs.
+Para reproduzir as evidências use a carga SQL incluída. Para gerar outra carga, rode `python gerar_dados.py` antes desta etapa. O gerador substitui o arquivo de carga.
+
+~~~bash
+banco() {
+  principal exec -T postgres psql -v ON_ERROR_STOP=1 -U admin -d bigdata "$@"
+}
+banco < sql/01_tabela.sql
+banco < sql/02_replicacao.sql
+principal exec postgres psql -U admin -d bigdata -c '\password leitor_cdc'
+banco < sql/00_carga.sql
+~~~
+
+No comando de senha, repita o valor de CDC_PASSWORD. No [Kafbat](http://localhost:8085), abra Kafka Connect, selecione o cluster debezium e crie o conector com [connector.json](debezium/connector.json). Se a tela separar os campos, use o valor de `name` para o nome e o conteúdo de `config` para as propriedades. Preserve a referência à variável de ambiente. Confirme o estado RUNNING e os eventos de snapshot (r) no tópico `sarandi.public.clientes_lake`.
+
+## 3. Gravar a bronze e validar a silver
+
+~~~bash
+docker cp g1_pipeline.py flink-jobmanager:/opt/flink/g1_pipeline.py
+docker exec flink-jobmanager flink run -d -py /opt/flink/g1_pipeline.py
+~~~
+
+Confira o job RUNNING no [Flink](http://localhost:8081). O PyFlink lê o tópico desde o início e agrupa os eventos em janelas de 30 segundos por data de ts_ms em America/Sao_Paulo. Usa after para r, c e u e o id de before para d. Converte dias e microssegundos desde a época Unix e preserva os centavos com Decimal. Grava Parquet Snappy em `bronze/cdc/clientes_lake/dt=AAAA-MM-DD/eventos-<epoch_ms>.parquet` via http://alarik:8080.
+
+Aguarde a gravação da carga inicial no Alarik. Execute no host, conectado ao PostgreSQL em 127.0.0.1:5434 e ao Alarik em http://localhost:9000.
+
+~~~bash
+python silver_clientes.py && mv outputs/validacao_manual.txt outputs/validacao_inicial.txt
+banco -c 'SELECT COUNT(*), SUM(total_gasto) FROM public.clientes_lake;'
+~~~
+
+A silver pagina os objetos da bronze, ordena por LSN, mantém a última versão de cada id e descarta os excluídos. Grava as seis colunas em `silver/clientes_lake/dt=AAAA-MM-DD/clientes.parquet` com Snappy, usando a data da execução. Uma segunda execução no mesmo dia atualiza o mesmo objeto.
+
+## 4. Aplicar as operações e conferir os resultados
+
+Mantenha o job em RUNNING. O arquivo gerado por `python gerar_operacoes.py` já está incluído. Aplique-o uma única vez. São 50 inserções, 100 atualizações e 30 exclusões. O id 1 recebe três compras e o id 2 é atualizado e depois excluído.
+
+~~~bash
+banco -1 -f - < sql/03_operacoes.sql
+~~~
+
+Após a próxima janela, confira se os novos arquivos chegaram à bronze. Repita a validação.
+
+~~~bash
+python silver_clientes.py && mv outputs/validacao_manual.txt outputs/validacao_final.txt
+banco -c 'SELECT COUNT(*), SUM(total_gasto) FROM public.clientes_lake;'
+~~~
+
+| Validação | Clientes no PostgreSQL e na silver | Total no PostgreSQL e na silver |
+|---|---:|---:|
+| [Inicial](outputs/validacao_inicial.txt) | 1.000 | R$ 2.499.865,10 |
+| [Final](outputs/validacao_final.txt) | 1.020 | R$ 2.550.490,11 |
+
+As [evidências](outputs/) mostram as mensagens do Kafbat, a configuração do conector, o job Flink, os objetos do Alarik e a comparação dos seis campos.
